@@ -1,0 +1,173 @@
+-- Select data we will be using
+
+SELECT *
+FROM health_project..covid_deaths
+WHERE continent is not null
+ORDER BY 3,4;
+
+-- Looking at total_cases vs total_deaths
+
+SELECT location, date, total_cases, total_deaths
+FROM health_project..covid_deaths
+WHERE continent is not null
+ORDER BY 1,2;
+
+-- Looking at total_cases vs total_deaths
+--Shows likelihood of dying if contracting covid in your country
+
+SELECT location, date, total_cases, total_deaths, (total_deaths/total_cases)*100 as death_percentage
+FROM health_project..covid_deaths
+WHERE continent is not null
+ORDER BY 1,2
+;
+-- Looking at total_cases vs population
+-- Shows what percentage of pop got Covid
+
+SELECT location, date, total_cases, population, (total_cases/population)*100 as PopWithCovid
+FROM health_project..covid_deaths
+-- WHERE location like '%states%'
+ORDER BY 1,2
+;
+ 
+ -- Looking at countries with highest infection rates compared to population
+
+SELECT location, population, MAX(total_cases) as HighestInfectionCount, 
+(MAX(total_cases)/population)*100 as PercentPopulationInfected
+FROM health_project..covid_deaths
+-- WHERE location like '%states%'
+GROUP BY location, population
+ORDER BY PercentPopulationInfected desc
+;
+
+-- Showing countries with highest death count per population
+
+SELECT location, MAX(cast(total_deaths as int)) as TotalDeathCount
+FROM health_project..covid_deaths
+WHERE continent is not null
+GROUP BY location
+ORDER BY TotalDeathCount desc
+;
+
+-- Shows the proper data with is null when using location
+SELECT location, MAX(cast(total_deaths as int)) as TotalDeathCount
+FROM health_project..covid_deaths
+WHERE continent is null
+GROUP BY location
+ORDER BY TotalDeathCount desc
+;
+
+-- Let's break things down by continent (group by continent)
+-- Showing continents with highest death count per population
+
+SELECT continent, MAX(cast(total_deaths as int)) as TotalDeathCount
+FROM health_project..covid_deaths
+WHERE continent is not null
+GROUP BY continent
+ORDER BY TotalDeathCount desc
+;
+
+-- Global numbers daily
+ -- new_cases is a float but new_deaths is not so lets cast()
+ 
+SELECT date, SUM(new_cases) as total_cases, SUM(cast(new_deaths as int)) as total_deaths, SUM(cast(new_deaths as int))/SUM(new_cases) as GlobalDeathPercentage
+FROM health_project..covid_deaths
+WHERE continent is not null
+GROUP BY date
+ORDER BY 1,2
+;
+
+-- Looking at Total Pop vs Vaccinations
+-- We could use the total_vaccinations but we are going to use the new_vaccinations
+-- Will do rolling count in new_vaccinations, everytime it gets to next country the count will start over) 
+-- If you want the cumulative total in date order, add ORDER BY vac.date inside the window
+-- SUM(CONVERT(int, vac.new_vaccinations) is alternative to cast(...as int)
+
+SELECT dea.continent, dea.location, dea.date, dea.population, vac.new_vaccinations, 
+    SUM(cast(vac.new_vaccinations as int)) OVER (PARTITION BY dea.location ORDER BY dea.location, dea.date) as cumulative_vaccinations
+FROM health_project..covid_deaths dea
+JOIN health_project..covid_vaccinations vac
+    ON dea.location = vac.location 
+    AND dea.date = vac.date
+WHERE dea.continent is not null
+ORDER BY 2,3;
+
+-- USE CTE and make sure the # of columns match (in the with and select sections)
+
+WITH PopsVsVaccs 
+(continent, location, date, population, new_vaccinations, cumulative_vaccinations)
+AS (
+SELECT dea.continent, dea.location, dea.date, dea.population, vac.new_vaccinations, 
+SUM(cast(vac.new_vaccinations as int)) OVER (PARTITION BY dea.location ORDER BY dea.date) as cumulative_vaccinations
+FROM health_project..covid_deaths dea
+JOIN health_project..covid_vaccinations vac
+ON dea.location = vac.location
+AND dea.date = vac.date 
+WHERE dea.continent is not null
+)
+SELECT *, (cumulative_vaccinations/population)*100
+FROM PopsVsVaccs
+;
+
+-- Temp table is the other option to a CTE table
+-- Create a couple temp tables for a few queries above
+-- Have to specify data type as well
+-- NVARCHAR is for sql server 
+-- Use Drop Table if exists #PercentPopVacc when making changes and recreate
+
+-- USE health_project;
+-- DROP TABLE IF EXISTS #PercentPopVacc
+
+CREATE TABLE #PercentPopVacc
+(
+Continent NVARCHAR(255),
+Location NVARCHAR(255),
+Date DATETIME,
+population INT, 
+new_vaccinations BIGINT,
+cumulative_vaccinations BIGINT
+)
+
+INSERT INTO #PercentPopVacc
+SELECT dea.continent, dea.location, dea.date, dea.population, vac.new_vaccinations,
+SUM(cast(vac.new_vaccinations as int)) OVER (PARTITION BY dea.location ORDER BY dea.location, 
+    dea.date) as cumulative_vaccinations
+FROM health_project..covid_deaths dea
+JOIN health_project..covid_vaccinations vac
+    ON dea.location = vac.location
+    AND dea.date = vac.date
+WHERE dea.continent IS NOT NULL
+   -- AND dea.date IS NOT NULL
+   -- AND vac.date IS NOT NULL;
+  
+   SELECT *, (cumulative_vaccinations / population) * 100 AS PercentPopulationVaccinated
+ FROM #PercentPopVacc
+
+-- Creating view to store data for later visualizations (in Tableau)
+
+USE health_project; 
+
+CREATE VIEW PercentPopulationVaccinated AS
+
+SELECT 
+    dea.continent, 
+    dea.location, 
+    dea.date, 
+    dea.population, 
+    vac.new_vaccinations,
+    SUM(cast(vac.new_vaccinations as int)) 
+        OVER (PARTITION BY dea.location ORDER BY dea.location, 
+    dea.date) as cumulative_vaccinations
+FROM 
+    health_project..covid_deaths dea
+JOIN 
+    health_project..covid_vaccinations vac
+    ON dea.location = vac.location
+    AND dea.date = vac.date
+WHERE dea.continent IS NOT NULL
+ 
+--Use to find what database the view was in then drop and redo
+--SELECT * FROM information_schema.views WHERE table_name = 'PercentPopulationVaccinated';
+-- USE master; DROP VIEW dbo.PercentPopulationVaccinated;
+
+SELECT *
+FROM PercentPopulationVaccinated;
